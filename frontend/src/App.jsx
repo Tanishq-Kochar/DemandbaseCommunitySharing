@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { api } from './api';
 import AuthScreen from './components/AuthScreen';
@@ -18,25 +18,57 @@ function CampusShareShell() {
   const [category, setCategory] = useState('All');
   const [availableOnly, setAvailableOnly] = useState(false);
 
-  // Data states
+  // Centralized reactive data states
   const [items, setItems] = useState([]);
-  const [allItemsForOwner, setAllItemsForOwner] = useState([]);
+  const [allItems, setAllItems] = useState([]);
+  const [incomingRequests, setIncomingRequests] = useState([]);
+  const [outgoingRequests, setOutgoingRequests] = useState([]);
   const [itemsLoading, setItemsLoading] = useState(false);
-  const [pendingIncomingCount, setPendingIncomingCount] = useState(0);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
-  // Modals & Toast
+  // Modals & Stacked Toasts
   const [isListModalOpen, setIsListModalOpen] = useState(false);
   const [borrowTargetItem, setBorrowTargetItem] = useState(null);
-  const [toast, setToast] = useState(null);
+  const [toasts, setToasts] = useState([]);
 
-  const showToast = useCallback((message, type = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3500);
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const fetchItems = useCallback(async () => {
+  const showToast = useCallback((message, type = 'success') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4000);
+  }, []);
+
+  // Dynamic unique categories derived from /api/items (plus "All")
+  const dynamicCategories = useMemo(() => {
+    const seen = new Set();
+    const ordered = ['All'];
+    for (const item of allItems) {
+      const cat = (item.category || '').trim();
+      if (cat && !seen.has(cat.toLowerCase())) {
+        seen.add(cat.toLowerCase());
+        ordered.push(cat);
+      }
+    }
+    return ordered;
+  }, [allItems]);
+
+  // If currently selected category disappears (e.g. last item in that category was deleted), reset to 'All'
+  useEffect(() => {
+    if (
+      category !== 'All' &&
+      allItems.length > 0 &&
+      !dynamicCategories.some((c) => c.toLowerCase() === category.toLowerCase())
+    ) {
+      setCategory('All');
+    }
+  }, [category, allItems.length, dynamicCategories]);
+
+  const fetchFilteredItems = useCallback(async () => {
     if (!user) return;
     setItemsLoading(true);
     try {
@@ -49,45 +81,73 @@ function CampusShareShell() {
     }
   }, [user, search, category, availableOnly, showToast]);
 
-  const fetchMetaCounts = useCallback(async () => {
+  const fetchAllData = useCallback(async () => {
     if (!user) return;
     try {
-      const [all, incoming] = await Promise.all([
+      const [unfilteredItems, incoming, outgoing] = await Promise.all([
         api.getItems(),
         api.getIncomingRequests(),
+        api.getOutgoingRequests(),
       ]);
-      setAllItemsForOwner(all.filter((i) => Number(i.owner_id) === Number(user.id)));
-      setPendingIncomingCount(incoming.filter((r) => r.status === 'pending').length);
+      setAllItems(unfilteredItems);
+      setIncomingRequests(incoming);
+      setOutgoingRequests(outgoing);
     } catch {
-      // ignore background badge errors
+      // background sync errors handled per action
+    }
+  }, [user]);
+
+  // Reset view state cleanly when switching users
+  useEffect(() => {
+    if (!user) {
+      setItems([]);
+      setAllItems([]);
+      setIncomingRequests([]);
+      setOutgoingRequests([]);
+      setSearch('');
+      setCategory('All');
+      setAvailableOnly(false);
+      setActiveTab('explore');
     }
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
     const timer = setTimeout(() => {
-      fetchItems();
-    }, 150);
+      fetchFilteredItems();
+    }, 120);
     return () => clearTimeout(timer);
-  }, [user, fetchItems]);
+  }, [user, fetchFilteredItems]);
 
   useEffect(() => {
-    fetchMetaCounts();
-  }, [fetchMetaCounts]);
+    fetchAllData();
+  }, [fetchAllData]);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([fetchItems(), fetchMetaCounts()]);
-  }, [fetchItems, fetchMetaCounts]);
+    setRefreshVersion((v) => v + 1);
+    await Promise.all([fetchFilteredItems(), fetchAllData()]);
+  }, [fetchFilteredItems, fetchAllData]);
 
   const handleDeleteItem = async (item) => {
     try {
       await api.deleteItem(item.id);
-      showToast(`Removed "${item.title}" from listings.`);
+      showToast(`Deleted "${item.title}" from your listings.`, 'success');
       await refreshAll();
     } catch (err) {
-      showToast(err.message || 'Could not delete item', 'error');
+      showToast(err.message || 'Could not delete item.', 'error');
     }
   };
+
+  const myItems = useMemo(
+    () =>
+      user ? allItems.filter((i) => Number(i.owner_id) === Number(user.id)) : [],
+    [allItems, user]
+  );
+
+  const pendingIncomingCount = useMemo(
+    () => incomingRequests.filter((r) => r.status === 'pending').length,
+    [incomingRequests]
+  );
 
   if (authLoading) {
     return (
@@ -116,6 +176,8 @@ function CampusShareShell() {
         {activeTab === 'explore' ? (
           <ExplorePage
             items={items}
+            categories={dynamicCategories}
+            outgoingRequests={outgoingRequests}
             loading={itemsLoading}
             search={search}
             onSearchChange={setSearch}
@@ -129,7 +191,10 @@ function CampusShareShell() {
           />
         ) : (
           <DashboardPage
-            myItems={allItemsForOwner}
+            myItems={myItems}
+            incomingRequests={incomingRequests}
+            outgoingRequests={outgoingRequests}
+            refreshVersion={refreshVersion}
             onRefreshAll={refreshAll}
             onDeleteItem={handleDeleteItem}
             onOpenListModal={() => setIsListModalOpen(true)}
@@ -141,40 +206,55 @@ function CampusShareShell() {
       {/* List an Item Modal */}
       <ListItemModal
         isOpen={isListModalOpen}
+        existingCategories={dynamicCategories}
         onClose={() => setIsListModalOpen(false)}
         onItemCreated={async (created) => {
-          showToast(`Listed "${created.title}" on CampusShare!`);
+          showToast(`Listed "${created.title}" on CampusShare!`, 'success');
           await refreshAll();
         }}
+        onError={(msg) => showToast(msg, 'error')}
       />
 
-      {/* Borrow Request Modal */}
+      {/* Request to Borrow Modal */}
       <BorrowRequestModal
         item={borrowTargetItem}
         onClose={() => setBorrowTargetItem(null)}
         onRequestCreated={async (req) => {
-          showToast(`Borrow request sent for "${req.item_title}"!`);
+          showToast(`Borrow request sent for "${req.item_title}"!`, 'success');
           await refreshAll();
         }}
+        onError={(msg) => showToast(msg, 'error')}
       />
 
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm animate-in fade-in slide-in-from-bottom-3">
-          <div
-            className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold ${
-              toast.type === 'error'
-                ? 'bg-rose-600 text-white border-rose-700'
-                : 'bg-slate-900 text-white border-slate-800'
-            }`}
-          >
-            {toast.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-200" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            )}
-            <span>{toast.message}</span>
-          </div>
+      {/* Stacked Toast Notifications */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`pointer-events-auto flex items-start justify-between gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-semibold transition-all ${
+                t.type === 'error'
+                  ? 'bg-rose-600 text-white border-rose-700'
+                  : 'bg-slate-900 text-white border-slate-800'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {t.type === 'error' ? (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-200" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                )}
+                <span>{t.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                className="text-white/70 hover:text-white shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>

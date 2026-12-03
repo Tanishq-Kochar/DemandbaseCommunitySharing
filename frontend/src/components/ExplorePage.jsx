@@ -14,17 +14,18 @@ import {
   Clock,
   Sparkles,
   Trash2,
+  Tag,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
-export const CATEGORIES = [
-  { label: 'All', icon: LayoutGrid },
-  { label: 'Books', icon: BookOpen },
-  { label: 'Calculators', icon: Calculator },
-  { label: 'Tools', icon: Wrench },
-  { label: 'Sports', icon: Trophy },
-  { label: 'Electronics', icon: Cpu },
-];
+const CATEGORY_ICONS = {
+  All: LayoutGrid,
+  Books: BookOpen,
+  Calculators: Calculator,
+  Tools: Wrench,
+  Sports: Trophy,
+  Electronics: Cpu,
+};
 
 const CATEGORY_STYLES = {
   Books: 'bg-blue-50 text-blue-700 border-blue-200/70',
@@ -36,6 +37,8 @@ const CATEGORY_STYLES = {
 
 export default function ExplorePage({
   items,
+  categories = ['All'],
+  outgoingRequests = [],
   loading,
   search,
   onSearchChange,
@@ -48,6 +51,13 @@ export default function ExplorePage({
   onOpenListModal,
 }) {
   const { user } = useAuth();
+
+  // Track items where current user already has a pending borrow request
+  const pendingItemIds = new Set(
+    outgoingRequests
+      .filter((r) => r.status === 'pending')
+      .map((r) => Number(r.item_id))
+  );
 
   return (
     <div className="space-y-6">
@@ -102,9 +112,10 @@ export default function ExplorePage({
           )}
         </div>
 
-        {/* Category Filter Chips */}
+        {/* Dynamic Category Filter Chips derived from /api/items */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {CATEGORIES.map(({ label, icon: Icon }) => {
+          {categories.map((label) => {
+            const Icon = CATEGORY_ICONS[label] || Tag;
             const active = category === label;
             return (
               <button
@@ -192,9 +203,10 @@ export default function ExplorePage({
           {items.map((item) => {
             const isOwner = user && Number(user.id) === Number(item.owner_id);
             const isAvailable = item.status === 'available';
+            const alreadyRequested = pendingItemIds.has(Number(item.id));
             const catStyle =
               CATEGORY_STYLES[item.category] ||
-              'bg-slate-100 text-slate-700 border-slate-200';
+              'bg-indigo-50/70 text-indigo-700 border-indigo-200/70';
 
             return (
               <div
@@ -297,14 +309,21 @@ export default function ExplorePage({
                       )}
                     </div>
                   ) : isAvailable ? (
-                    <button
-                      type="button"
-                      onClick={() => onRequestBorrow(item)}
-                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-2xs transition cursor-pointer"
-                    >
-                      <HandHeart className="w-4 h-4" />
-                      Request to Borrow
-                    </button>
+                    alreadyRequested ? (
+                      <div className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm font-semibold">
+                        <Clock className="w-4 h-4 text-amber-600" />
+                        Request Pending
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onRequestBorrow(item)}
+                        className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-2xs transition cursor-pointer"
+                      >
+                        <HandHeart className="w-4 h-4" />
+                        Request to Borrow
+                      </button>
+                    )
                   ) : (
                     <button
                       type="button"

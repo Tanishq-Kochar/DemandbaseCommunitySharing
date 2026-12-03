@@ -1,13 +1,27 @@
 import { useState } from 'react';
-import { X, PackagePlus } from 'lucide-react';
+import { X, PackagePlus, AlertCircle } from 'lucide-react';
 import { api } from '../api';
 
-const ITEM_CATEGORIES = ['Books', 'Calculators', 'Tools', 'Sports', 'Electronics'];
+const DEFAULT_CATEGORIES = ['Books', 'Calculators', 'Tools', 'Sports', 'Electronics'];
 const CONDITIONS = ['Like New', 'Good', 'Fair'];
 
-export default function ListItemModal({ isOpen, onClose, onItemCreated }) {
+export default function ListItemModal({
+  isOpen,
+  existingCategories = [],
+  onClose,
+  onItemCreated,
+  onError,
+}) {
+  const mergedCategories = Array.from(
+    new Set([
+      ...DEFAULT_CATEGORIES,
+      ...existingCategories.filter((c) => c && c !== 'All'),
+    ])
+  );
+
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Books');
+  const [customCategory, setCustomCategory] = useState('');
   const [condition, setCondition] = useState('Like New');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -18,22 +32,39 @@ export default function ListItemModal({ isOpen, onClose, onItemCreated }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    const finalCategory =
+      category === '__custom__' ? customCategory.trim() : category.trim();
+
+    if (!title.trim()) {
+      setError('Please enter an item title.');
+      return;
+    }
+
+    if (!finalCategory) {
+      setError('Please enter a category name.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const created = await api.createItem({
-        title,
-        category,
+        title: title.trim(),
+        category: finalCategory,
         condition,
-        description,
+        description: description.trim(),
       });
       setTitle('');
       setCategory('Books');
+      setCustomCategory('');
       setCondition('Like New');
       setDescription('');
       onItemCreated(created);
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to list item');
+      const msg = err.message || 'Failed to list item';
+      setError(msg);
+      onError?.(msg);
     } finally {
       setSubmitting(false);
     }
@@ -41,7 +72,7 @@ export default function ListItemModal({ isOpen, onClose, onItemCreated }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
@@ -65,8 +96,9 @@ export default function ListItemModal({ isOpen, onClose, onItemCreated }) {
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {error && (
-            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-medium text-rose-700">
-              {error}
+            <div className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{error}</span>
             </div>
           )}
 
@@ -94,11 +126,12 @@ export default function ListItemModal({ isOpen, onClose, onItemCreated }) {
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition"
               >
-                {ITEM_CATEGORIES.map((cat) => (
+                {mergedCategories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
+                <option value="__custom__">+ Custom Category...</option>
               </select>
             </div>
 
@@ -119,6 +152,22 @@ export default function ListItemModal({ isOpen, onClose, onItemCreated }) {
               </select>
             </div>
           </div>
+
+          {category === '__custom__' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                New Category Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+                placeholder="e.g. Lab Gear, Musical Instruments, Appliances"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
