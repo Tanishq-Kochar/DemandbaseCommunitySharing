@@ -2,12 +2,11 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 
-const dataDir = path.join(__dirname, '..', 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+const dbPath = process.env.CAMPUSSHARE_DB_PATH || path.join(__dirname, '..', 'data', 'campusshare.db');
+if (dbPath !== ':memory:') {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'campusshare.db');
 const db = new Database(dbPath);
 
 // Enable WAL mode and foreign key constraints

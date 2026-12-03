@@ -9,14 +9,18 @@ const userRoutes = require('./routes/userRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const frontendOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+if (process.env.CAMPUSSHARE_FRONTEND_ORIGIN) {
+  frontendOrigins.push(process.env.CAMPUSSHARE_FRONTEND_ORIGIN);
+}
 
 // Initialize schema and idempotent seed data automatically on startup
 seedIfEmpty();
 
-// Enable CORS for Vite frontend on http://localhost:5173
+// Permit the default Vite origin and an optional origin for an isolated test server.
 app.use(
   cors({
-    origin: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+    origin: frontendOrigins,
     credentials: true,
   })
 );

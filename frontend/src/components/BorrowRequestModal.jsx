@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Calendar, HandHeart, MapPin, AlertCircle, Star } from 'lucide-react';
+import { X, AlertCircle } from 'lucide-react';
 import { api } from '../api';
 
 function todayIso() {
@@ -75,50 +75,37 @@ export default function BorrowRequestModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/30 backdrop-blur-[2px]"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <HandHeart className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Request to Borrow</h2>
-              <p className="text-xs text-slate-500">Send a borrow request to {item.owner_name}</p>
-            </div>
-          </div>
+          <h2 className="text-sm font-semibold text-slate-900">Request to borrow</h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4" noValidate>
           {/* Item Summary */}
-          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-sm font-bold text-slate-900">{item.title}</div>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200/70 text-amber-800 text-[11px] font-bold shrink-0">
-                <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                {Number(item.owner_trust_score ?? item.trust_score ?? 5).toFixed(1)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
-              <span>Owner: {item.owner_name}</span>
-              <span>•</span>
-              <span className="inline-flex items-center gap-0.5">
-                <MapPin className="w-3 h-3" />
-                {item.owner_block || item.block_location}
-              </span>
+          <div className="rounded-xl bg-[#F9FAFB] border border-slate-200/80 p-3.5">
+            <div className="text-sm font-semibold text-slate-900">{item.title}</div>
+            <div className="text-xs text-slate-500 mt-1">
+              {item.owner_name} · {(item.owner_block || item.block_location || '').replace('Hostel ', '')}
             </div>
           </div>
 
           {(error || isDateRangeInvalid) && (
-            <div className="flex items-start gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+            <div className="flex items-start gap-2 rounded-lg bg-rose-50/80 border border-rose-200 px-3 py-2 text-xs text-rose-700">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>
                 {error || 'End date cannot be earlier than the start date.'}
@@ -128,75 +115,69 @@ export default function BorrowRequestModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Start Date *
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Start date
               </label>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="date"
-                  required
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    setError('');
-                  }}
-                  className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none"
-                />
-              </div>
+              <input
+                type="date"
+                required
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setError('');
+                }}
+                className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 outline-none"
+              />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                End Date *
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                End date
               </label>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="date"
-                  required
-                  value={endDate}
-                  onChange={(e) => {
-                    setEndDate(e.target.value);
-                    setError('');
-                  }}
-                  className={`w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl border outline-none ${
-                    isDateRangeInvalid
-                      ? 'border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20'
-                      : 'border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20'
-                  }`}
-                />
-              </div>
+              <input
+                type="date"
+                required
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setError('');
+                }}
+                className={`w-full px-3 py-2 text-xs sm:text-sm rounded-lg border outline-none ${
+                  isDateRangeInvalid
+                    ? 'border-rose-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15'
+                    : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
+                }`}
+              />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Note to Owner <span className="font-normal text-slate-400">(optional)</span>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Note <span className="font-normal text-slate-400">(optional)</span>
             </label>
             <textarea
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Need this for tomorrow's lab exam—can pick up from your block tonight!"
-              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none resize-none"
+              placeholder="When you'd like to pick it up..."
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 placeholder:text-slate-400 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 outline-none resize-none"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
+          <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-sm font-semibold transition cursor-pointer"
+              className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-xs shadow-indigo-600/20 transition cursor-pointer disabled:opacity-60"
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition cursor-pointer disabled:opacity-60"
             >
-              {submitting ? 'Submitting...' : 'Submit Request'}
+              {submitting ? 'Sending...' : 'Send request'}
             </button>
           </div>
         </form>
