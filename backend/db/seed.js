@@ -56,14 +56,14 @@ function seedIfEmpty() {
         aaravId,
         'Casio FX-991EX Scientific Calculator',
         'Non-programmable scientific calculator allowed in engineering exams. Fresh battery installed.',
-        'Electronics',
+        'Calculators',
         'Like New',
       ],
       [
         aaravId,
-        'Arduino Uno Starter Kit + Breadboard',
-        'Includes Arduino Uno R3, jumper wires, ultrasonic sensor, LEDs, and resistors for embedded labs.',
-        'Lab & Study',
+        'Digital Multimeter & Soldering Iron Kit',
+        'Auto-ranging multimeter, 60W temperature-controlled soldering iron, and solder wire for ECE labs.',
+        'Tools',
         'Good',
       ],
       [
@@ -76,14 +76,14 @@ function seedIfEmpty() {
       [
         aaravId,
         'Bosch Precision Screwdriver Set (24-in-1)',
-        'Magnetic bits for laptop upgrades, specs repair, and electronics tinkering.',
+        'Magnetic S2 steel bits for laptop upgrades, specs repair, and electronics tinkering.',
         'Tools',
         'Like New',
       ],
       [
         priyaId,
         'Wacom One Drawing Tablet',
-        'Compact pen tablet with USB-C cable for digital notes, diagrams, and UI design.',
+        'Compact pen tablet with pressure-sensitive stylus and USB-C cable for digital notes and diagrams.',
         'Electronics',
         'Like New',
       ],
@@ -96,9 +96,9 @@ function seedIfEmpty() {
       ],
       [
         priyaId,
-        'Philips Garment Steamer',
-        'Handheld clothes steamer—heats up in 30 seconds, ideal before placement interviews and presentations.',
-        'Appliances',
+        'TI-84 Plus CE Graphing Calculator',
+        'Color display graphing calculator with USB charging cable—ideal for stats, control systems, and labs.',
+        'Calculators',
         'Like New',
       ],
       [
@@ -110,16 +110,16 @@ function seedIfEmpty() {
       ],
       [
         kabirId,
-        'Yamaha F280 Acoustic Guitar',
-        'Tuned steel-string acoustic guitar with padded gig bag and capo.',
-        'Musical Instruments',
+        'Operating System Concepts (10th Ed.)',
+        'Dinosaur book hardcover in great shape—essential reference for OS midterms and interviews.',
+        'Books',
         'Good',
       ],
       [
         kabirId,
-        'Quechua 2-Person Camping Tent',
-        'Waterproof dome tent, easy 10-minute setup for weekend treks and astronomy club nights.',
-        'Outdoors',
+        'Nivia Storm Football + Hand Air Pump',
+        'Size 5 all-weather turf football with needle and compact pump for hostel ground matches.',
+        'Sports',
         'Good',
       ],
     ];
@@ -133,11 +133,11 @@ function seedIfEmpty() {
     `);
 
     insertRequest.run(
-      insertedItemIds[6], // Priya's Philips Garment Steamer
+      insertedItemIds[4], // Priya's Wacom One Drawing Tablet
       aaravId,
       '2026-12-05',
-      '2026-12-06',
-      'Have a campus placement interview tomorrow morning—will return right after!',
+      '2026-12-07',
+      'Need to sketch architecture diagrams for my system design presentation!',
       'pending'
     );
 
