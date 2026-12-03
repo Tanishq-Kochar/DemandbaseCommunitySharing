@@ -9,6 +9,7 @@ const BASE_REQUEST_SELECT = `
     br.end_date,
     br.note,
     br.status,
+    br.returned_late,
     br.created_at,
     i.title AS item_title,
     i.category AS item_category,
@@ -23,17 +24,131 @@ const BASE_REQUEST_SELECT = `
     borrower.email AS borrower_email,
     borrower.block_location AS borrower_block,
     borrower.trust_score AS borrower_trust_score,
-    borrower.completed_returns AS borrower_completed_returns
+    borrower.completed_returns AS borrower_completed_returns,
+    (SELECT COUNT(*) FROM request_messages rm WHERE rm.request_id = br.id) AS message_count
   FROM borrow_requests br
   JOIN items i ON br.item_id = i.id
   JOIN users owner ON i.owner_id = owner.id
   JOIN users borrower ON br.borrower_id = borrower.id
 `;
 
-function isValidDateString(dateStr) {
+function getTodayLocalIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function diffDaysIso(laterIso, earlierIso) {
+  const [y1, m1, d1] = String(laterIso).split('-').map(Number);
+  const [y2, m2, d2] = String(earlierIso).split('-').map(Number);
+  const utc1 = Date.UTC(y1, m1 - 1, d1);
+  const utc2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.max(0, Math.round((utc1 - utc2) / (1000 * 60 * 60 * 24)));
+}
+
+function isValidIsoDate(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return false;
-  const parsed = Date.parse(dateStr);
-  return !Number.isNaN(parsed);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return !Number.isNaN(Date.parse(dateStr));
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+const overlapStmtSql = `
+  SELECT
+    br.id,
+    br.borrower_id,
+    u.name AS borrower_name,
+    br.start_date,
+    br.end_date,
+    br.status
+  FROM borrow_requests br
+  JOIN users u ON br.borrower_id = u.id
+  WHERE br.item_id = ?
+    AND br.id != ?
+    AND br.status IN ('pending', 'approved')
+    AND br.start_date <= ?
+    AND br.end_date >= ?
+  ORDER BY br.start_date ASC, br.id ASC
+`;
+
+function enrichRequestRow(row, todayIso = getTodayLocalIso()) {
+  if (!row) return null;
+
+  let overlappingRequests = [];
+  if (row.status === 'pending' || row.status === 'approved') {
+    overlappingRequests = db
+      .prepare(overlapStmtSql)
+      .all(row.item_id, row.id, row.end_date, row.start_date);
+  }
+
+  let dueStatus = null;
+  let daysOverdue = 0;
+  if (row.status === 'approved') {
+    if (row.end_date < todayIso) {
+      dueStatus = 'overdue';
+      daysOverdue = diffDaysIso(todayIso, row.end_date);
+    } else if (row.end_date === todayIso) {
+      dueStatus = 'due_today';
+      daysOverdue = 0;
+    } else {
+      dueStatus = 'on_track';
+      daysOverdue = 0;
+    }
+  }
+
+  return {
+    ...row,
+    returned_late: Boolean(row.returned_late),
+    has_overlap: overlappingRequests.length > 0,
+    overlapping_requests: overlappingRequests,
+    due_status: dueStatus,
+    days_overdue: daysOverdue,
+  };
+}
+
+function enrichRequestRows(rows) {
+  const todayIso = getTodayLocalIso();
+  return rows.map((r) => enrichRequestRow(r, todayIso));
+}
+
+class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+function getRequestWithParticipantsOrThrow(requestId, actorId) {
+  const reqRow = db
+    .prepare(
+      `SELECT br.*, i.owner_id, i.title AS item_title
+       FROM borrow_requests br
+       JOIN items i ON br.item_id = i.id
+       WHERE br.id = ?`
+    )
+    .get(requestId);
+
+  if (!reqRow) {
+    throw new HttpError(404, 'Borrow request not found.');
+  }
+
+  if (reqRow.owner_id !== actorId && reqRow.borrower_id !== actorId) {
+    throw new HttpError(
+      403,
+      'Access denied. Only the item owner or borrower can access this request.'
+    );
+  }
+
+  return reqRow;
 }
 
 function createRequest(req, res) {
@@ -49,13 +164,13 @@ function createRequest(req, res) {
       });
     }
 
-    if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
       return res.status(400).json({
         error: 'Invalid start_date or end_date format.',
       });
     }
 
-    if (new Date(endDate).getTime() < new Date(startDate).getTime()) {
+    if (endDate < startDate) {
       return res.status(400).json({
         error: 'end_date must be greater than or equal to start_date.',
       });
@@ -100,7 +215,7 @@ function createRequest(req, res) {
       .prepare(`${BASE_REQUEST_SELECT} WHERE br.id = ?`)
       .get(result.lastInsertRowid);
 
-    return res.status(201).json(created);
+    return res.status(201).json(enrichRequestRow(created));
   } catch (err) {
     console.error('[Create Request Error]', err);
     return res.status(500).json({ error: 'Failed to create borrow request.' });
@@ -116,7 +231,7 @@ function getIncomingRequests(req, res) {
          ORDER BY br.created_at DESC, br.id DESC`
       )
       .all(req.user.id);
-    return res.json(requests);
+    return res.json(enrichRequestRows(requests));
   } catch (err) {
     console.error('[Get Incoming Requests Error]', err);
     return res.status(500).json({ error: 'Failed to fetch incoming requests.' });
@@ -132,10 +247,132 @@ function getOutgoingRequests(req, res) {
          ORDER BY br.created_at DESC, br.id DESC`
       )
       .all(req.user.id);
-    return res.json(requests);
+    return res.json(enrichRequestRows(requests));
   } catch (err) {
     console.error('[Get Outgoing Requests Error]', err);
     return res.status(500).json({ error: 'Failed to fetch outgoing requests.' });
+  }
+}
+
+function getRequestMessages(req, res) {
+  try {
+    const requestId = Number(req.params.id);
+    getRequestWithParticipantsOrThrow(requestId, req.user.id);
+
+    const messages = db
+      .prepare(
+        `SELECT
+           rm.id,
+           rm.request_id,
+           rm.sender_id,
+           rm.message,
+           rm.created_at,
+           u.name AS sender_name
+         FROM request_messages rm
+         JOIN users u ON rm.sender_id = u.id
+         WHERE rm.request_id = ?
+         ORDER BY rm.created_at ASC, rm.id ASC`
+      )
+      .all(requestId);
+
+    return res.json(messages);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error('[Get Request Messages Error]', err);
+    return res.status(500).json({ error: 'Failed to load messages.' });
+  }
+}
+
+function createRequestMessage(req, res) {
+  try {
+    const requestId = Number(req.params.id);
+    getRequestWithParticipantsOrThrow(requestId, req.user.id);
+
+    const messageText = String(req.body.message || '').trim();
+    if (!messageText) {
+      return res.status(400).json({ error: 'Message text cannot be empty.' });
+    }
+
+    const result = db
+      .prepare(
+        `INSERT INTO request_messages (request_id, sender_id, message)
+         VALUES (?, ?, ?)`
+      )
+      .run(requestId, req.user.id, messageText);
+
+    const created = db
+      .prepare(
+        `SELECT
+           rm.id,
+           rm.request_id,
+           rm.sender_id,
+           rm.message,
+           rm.created_at,
+           u.name AS sender_name
+         FROM request_messages rm
+         JOIN users u ON rm.sender_id = u.id
+         WHERE rm.id = ?`
+      )
+      .get(result.lastInsertRowid);
+
+    return res.status(201).json(created);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error('[Create Request Message Error]', err);
+    return res.status(500).json({ error: 'Failed to send message.' });
+  }
+}
+
+function updateRequestDates(req, res) {
+  try {
+    const requestId = Number(req.params.id);
+    const existing = getRequestWithParticipantsOrThrow(requestId, req.user.id);
+
+    if (existing.status !== 'pending') {
+      return res.status(400).json({
+        error: 'Dates can only be updated on pending requests.',
+      });
+    }
+
+    const startDate = String(req.body.start_date || req.body.startDate || '').trim();
+    const endDate = String(req.body.end_date || req.body.endDate || '').trim();
+
+    if (!startDate || !endDate) {
+      return res.status(400).json({
+        error: 'start_date and end_date are required.',
+      });
+    }
+
+    if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) {
+      return res.status(400).json({
+        error: 'Invalid start_date or end_date format.',
+      });
+    }
+
+    if (endDate < startDate) {
+      return res.status(400).json({
+        error: 'end_date must be greater than or equal to start_date.',
+      });
+    }
+
+    db.prepare(
+      `UPDATE borrow_requests
+       SET start_date = ?, end_date = ?
+       WHERE id = ?`
+    ).run(startDate, endDate, requestId);
+
+    const updated = db.prepare(`${BASE_REQUEST_SELECT} WHERE br.id = ?`).get(requestId);
+    return res.json(enrichRequestRow(updated));
+  } catch (err) {
+    if (err instanceof HttpError) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error('[Update Request Dates Error]', err);
+    return res.status(500).json({ error: 'Failed to update request dates.' });
   }
 }
 
@@ -146,13 +383,6 @@ function normalizeTargetStatus(raw) {
   if (val === 'returned' || val === 'mark_returned') return 'returned';
   if (val === 'cancel' || val === 'cancelled') return 'cancelled';
   return null;
-}
-
-class HttpError extends Error {
-  constructor(statusCode, message) {
-    super(message);
-    this.statusCode = statusCode;
-  }
 }
 
 const processStatusUpdateTx = db.transaction((requestId, targetStatus, actorId) => {
@@ -168,6 +398,9 @@ const processStatusUpdateTx = db.transaction((requestId, targetStatus, actorId) 
   if (!request) {
     throw new HttpError(404, 'Borrow request not found.');
   }
+
+  let autoRejectedCount = 0;
+  let wasLateReturn = false;
 
   if (targetStatus === 'approved') {
     if (request.owner_id !== actorId) {
@@ -189,12 +422,19 @@ const processStatusUpdateTx = db.transaction((requestId, targetStatus, actorId) 
     // 2. Set item status to 'borrowed'
     db.prepare(`UPDATE items SET status = 'borrowed' WHERE id = ?`).run(request.item_id);
 
-    // 3. Auto-reject all other 'pending' requests for this item
-    db.prepare(
-      `UPDATE borrow_requests
-       SET status = 'rejected'
-       WHERE item_id = ? AND id != ? AND status = 'pending'`
-    ).run(request.item_id, requestId);
+    // 3. Auto-reject ONLY other 'pending' requests whose dates OVERLAP with the approved request
+    const rejectResult = db
+      .prepare(
+        `UPDATE borrow_requests
+         SET status = 'rejected'
+         WHERE item_id = ?
+           AND id != ?
+           AND status = 'pending'
+           AND start_date <= ?
+           AND end_date >= ?`
+      )
+      .run(request.item_id, requestId, request.end_date, request.start_date);
+    autoRejectedCount = rejectResult.changes;
   } else if (targetStatus === 'rejected') {
     if (request.owner_id !== actorId) {
       throw new HttpError(403, 'Only the item owner can reject this request.');
@@ -215,18 +455,40 @@ const processStatusUpdateTx = db.transaction((requestId, targetStatus, actorId) 
       );
     }
 
-    // 1. Set request status to 'returned'
-    db.prepare(`UPDATE borrow_requests SET status = 'returned' WHERE id = ?`).run(requestId);
+    const todayIso = getTodayLocalIso();
+    wasLateReturn = request.end_date < todayIso;
+
+    // 1. Set request status to 'returned' and record late flag
+    db.prepare(
+      `UPDATE borrow_requests
+       SET status = 'returned', returned_late = ?
+       WHERE id = ?`
+    ).run(wasLateReturn ? 1 : 0, requestId);
 
     // 2. Set item status back to 'available'
     db.prepare(`UPDATE items SET status = 'available' WHERE id = ?`).run(request.item_id);
 
-    // 3. Increment borrower's completed_returns
-    db.prepare(
-      `UPDATE users
-       SET completed_returns = completed_returns + 1
-       WHERE id = ?`
-    ).run(request.borrower_id);
+    // 3. Update borrower's trust_score & completed_returns based on timeliness
+    const borrower = db
+      .prepare('SELECT trust_score, completed_returns FROM users WHERE id = ?')
+      .get(request.borrower_id);
+
+    const currentTrust = Number(borrower?.trust_score ?? 5.0);
+    if (wasLateReturn) {
+      const reducedTrust = Math.max(1.0, Math.round((currentTrust - 0.5) * 10) / 10);
+      db.prepare(`UPDATE users SET trust_score = ? WHERE id = ?`).run(
+        reducedTrust,
+        request.borrower_id
+      );
+    } else {
+      const boostedTrust = Math.min(5.0, Math.round((currentTrust + 0.1) * 10) / 10);
+      db.prepare(
+        `UPDATE users
+         SET completed_returns = completed_returns + 1,
+             trust_score = ?
+         WHERE id = ?`
+      ).run(boostedTrust, request.borrower_id);
+    }
   } else if (targetStatus === 'cancelled') {
     if (request.borrower_id !== actorId) {
       throw new HttpError(403, 'Only the borrower can cancel this request.');
@@ -241,7 +503,12 @@ const processStatusUpdateTx = db.transaction((requestId, targetStatus, actorId) 
     db.prepare(`UPDATE borrow_requests SET status = 'cancelled' WHERE id = ?`).run(requestId);
   }
 
-  return db.prepare(`${BASE_REQUEST_SELECT} WHERE br.id = ?`).get(requestId);
+  const updatedRow = db.prepare(`${BASE_REQUEST_SELECT} WHERE br.id = ?`).get(requestId);
+  return {
+    ...enrichRequestRow(updatedRow),
+    auto_rejected_count: autoRejectedCount,
+    was_late_return: wasLateReturn,
+  };
 });
 
 function updateRequestStatus(req, res) {
@@ -271,5 +538,8 @@ module.exports = {
   createRequest,
   getIncomingRequests,
   getOutgoingRequests,
+  getRequestMessages,
+  createRequestMessage,
+  updateRequestDates,
   updateRequestStatus,
 };

@@ -2,11 +2,12 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 
-const dbPath = process.env.CAMPUSSHARE_DB_PATH || path.join(__dirname, '..', 'data', 'campusshare.db');
-if (dbPath !== ':memory:') {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+const dataDir = path.join(__dirname, '..', 'data');
+if (!fs.existsSync(dataDir)) {
+  fs.mkdirSync(dataDir, { recursive: true });
 }
 
+const dbPath = path.join(dataDir, 'campusshare.db');
 const db = new Database(dbPath);
 
 // Enable WAL mode and foreign key constraints
@@ -45,11 +46,28 @@ function initSchema() {
       end_date TEXT NOT NULL,
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'returned', 'cancelled')),
+      returned_late INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
       FOREIGN KEY (borrower_id) REFERENCES users(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS request_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_id INTEGER NOT NULL,
+      sender_id INTEGER NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (request_id) REFERENCES borrow_requests(id) ON DELETE CASCADE,
+      FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
+
+  // Ensure returned_late column exists on older DB files
+  const cols = db.prepare(`PRAGMA table_info(borrow_requests)`).all();
+  if (!cols.some((c) => c.name === 'returned_late')) {
+    db.exec(`ALTER TABLE borrow_requests ADD COLUMN returned_late INTEGER DEFAULT 0`);
+  }
 }
 
 module.exports = {

@@ -1,6 +1,26 @@
 const bcrypt = require('bcryptjs');
 const { db, initSchema } = require('./database');
 
+function formatLocalIso(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysFromToday(offsetDays) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + offsetDays);
+  return formatLocalIso(d);
+}
+
+// Compute upcoming Sunday so Sun–Wed and Tue–Fri overlapping demo requests are always clean
+function nextSundayOffset() {
+  const todayDow = new Date().getDay(); // 0 = Sun .. 6 = Sat
+  return todayDow === 0 ? 7 : 7 - todayDow;
+}
+
 function seedIfEmpty() {
   initSchema();
 
@@ -12,6 +32,15 @@ function seedIfEmpty() {
   }
 
   const passwordHash = bcrypt.hashSync('password123', 10);
+
+  const sunOffset = nextSundayOffset();
+  const sunDate = addDaysFromToday(sunOffset); // Sun
+  const wedDate = addDaysFromToday(sunOffset + 3); // Wed
+  const tueDate = addDaysFromToday(sunOffset + 2); // Tue (overlaps Sun–Wed)
+  const friDate = addDaysFromToday(sunOffset + 5); // Fri
+
+  const overdueStart = addDaysFromToday(-5); // 5 days ago
+  const overdueEnd = addDaysFromToday(-2); // 2 days ago (overdue!)
 
   const runSeed = db.transaction(() => {
     const insertUser = db.prepare(`
@@ -48,7 +77,7 @@ function seedIfEmpty() {
 
     const insertItem = db.prepare(`
       INSERT INTO items (owner_id, title, description, category, condition, status)
-      VALUES (?, ?, ?, ?, ?, 'available')
+      VALUES (?, ?, ?, ?, ?, ?)
     `);
 
     const itemsData = [
@@ -58,6 +87,7 @@ function seedIfEmpty() {
         'Non-programmable scientific calculator allowed in engineering exams. Fresh battery installed.',
         'Calculators',
         'Like New',
+        'available',
       ],
       [
         aaravId,
@@ -65,6 +95,7 @@ function seedIfEmpty() {
         'Auto-ranging multimeter, 60W temperature-controlled soldering iron, and solder wire for ECE labs.',
         'Tools',
         'Good',
+        'available',
       ],
       [
         aaravId,
@@ -72,6 +103,7 @@ function seedIfEmpty() {
         'Clean hardcover textbook with zero markings, great for DSA and placement prep.',
         'Books',
         'Good',
+        'available',
       ],
       [
         aaravId,
@@ -79,6 +111,7 @@ function seedIfEmpty() {
         'Magnetic S2 steel bits for laptop upgrades, specs repair, and electronics tinkering.',
         'Tools',
         'Like New',
+        'borrowed', // Currently borrowed on an overdue request!
       ],
       [
         priyaId,
@@ -86,6 +119,7 @@ function seedIfEmpty() {
         'Compact pen tablet with pressure-sensitive stylus and USB-C cable for digital notes and diagrams.',
         'Electronics',
         'Like New',
+        'available',
       ],
       [
         priyaId,
@@ -93,6 +127,7 @@ function seedIfEmpty() {
         'Two lightweight graphite racquets with a tube of feather shuttlecocks for evening court games.',
         'Sports',
         'Good',
+        'available',
       ],
       [
         priyaId,
@@ -100,6 +135,7 @@ function seedIfEmpty() {
         'Color display graphing calculator with USB charging cable—ideal for stats, control systems, and labs.',
         'Calculators',
         'Like New',
+        'available',
       ],
       [
         kabirId,
@@ -107,6 +143,7 @@ function seedIfEmpty() {
         'Plug-and-play multiport hub (HDMI + USB 3.0 + PD) for seminar room projectors.',
         'Electronics',
         'Like New',
+        'available',
       ],
       [
         kabirId,
@@ -114,6 +151,7 @@ function seedIfEmpty() {
         'Dinosaur book hardcover in great shape—essential reference for OS midterms and interviews.',
         'Books',
         'Good',
+        'available',
       ],
       [
         kabirId,
@@ -121,33 +159,62 @@ function seedIfEmpty() {
         'Size 5 all-weather turf football with needle and compact pump for hostel ground matches.',
         'Sports',
         'Good',
+        'available',
       ],
     ];
 
     const insertedItemIds = itemsData.map((item) => insertItem.run(...item).lastInsertRowid);
 
-    // Seed 2 sample pending borrow requests so items remain 'available' while requests UI has realistic data
     const insertRequest = db.prepare(`
       INSERT INTO borrow_requests (item_id, borrower_id, start_date, end_date, note, status)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
 
-    insertRequest.run(
-      insertedItemIds[4], // Priya's Wacom One Drawing Tablet
-      aaravId,
-      '2026-12-05',
-      '2026-12-07',
-      'Need to sketch architecture diagrams for my system design presentation!',
+    // 1 & 2: Two overlapping pending requests on Aarav's Casio FX-991EX Scientific Calculator (Item #1)
+    const priyaOverlapReqId = insertRequest.run(
+      insertedItemIds[0],
+      priyaId,
+      sunDate, // Sun
+      wedDate, // Wed
+      'Need it for my Sunday prep through Wednesday afternoon lab exam.',
       'pending'
+    ).lastInsertRowid;
+
+    const kabirOverlapReqId = insertRequest.run(
+      insertedItemIds[0],
+      kabirId,
+      tueDate, // Tue (overlaps Tue–Wed with Priya!)
+      friDate, // Fri
+      'Have numerical methods tutorials Tue–Fri—can pick up from Block A.',
+      'pending'
+    ).lastInsertRowid;
+
+    // 3: Approved borrow request whose end_date was 2 days ago (overdue!) on Aarav's Bosch Screwdriver Set (Item #4)
+    insertRequest.run(
+      insertedItemIds[3],
+      kabirId,
+      overdueStart,
+      overdueEnd,
+      'Upgrading my laptop SSD over the weekend—will return right after!',
+      'approved'
     );
 
-    insertRequest.run(
-      insertedItemIds[0], // Aarav's Casio FX-991EX Calculator
-      kabirId,
-      '2026-12-07',
-      '2026-12-09',
-      'Need it for my numerical methods quiz on Monday.',
-      'pending'
+    // Seed a starter negotiation message on Kabir's overlapping request so thread UI is immediately demonstrable
+    const insertMessage = db.prepare(`
+      INSERT INTO request_messages (request_id, sender_id, message)
+      VALUES (?, ?, ?)
+    `);
+
+    insertMessage.run(
+      kabirOverlapReqId,
+      aaravId,
+      `Hey Kabir, Priya also requested this calculator for ${sunDate} to ${wedDate}. Could you shift your start date to Thursday so I can approve both of you?`
+    );
+
+    insertMessage.run(
+      priyaOverlapReqId,
+      priyaId,
+      `Hi Aarav! Let me know if Wednesday evening drop-off works.`
     );
   });
 
@@ -155,14 +222,19 @@ function seedIfEmpty() {
 
   const finalUsers = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
   const finalItems = db.prepare('SELECT COUNT(*) AS count FROM items').get().count;
-  console.log(`[Seed] Seeded ${finalUsers} users, ${finalItems} items, and 2 sample borrow requests.`);
-  return { seeded: true, userCount: finalUsers, itemCount: finalItems };
+  const finalRequests = db.prepare('SELECT COUNT(*) AS count FROM borrow_requests').get().count;
+  console.log(
+    `[Seed] Seeded ${finalUsers} users, ${finalItems} items, and ${finalRequests} demo borrow requests.`
+  );
+  return { seeded: true, userCount: finalUsers, itemCount: finalItems, requestCount: finalRequests };
 }
 
 if (require.main === module) {
   const result = seedIfEmpty();
   if (!result.seeded) {
-    console.log(`[Seed] Database already contains ${result.userCount} users and ${result.itemCount} items. Skipping.`);
+    console.log(
+      `[Seed] Database already contains ${result.userCount} users and ${result.itemCount} items. Skipping.`
+    );
   }
 }
 

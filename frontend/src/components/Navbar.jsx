@@ -79,6 +79,9 @@ export default function Navbar({
                   {user.name?.[0]?.toUpperCase() || 'U'}
                 </div>
                 <span className="font-medium text-slate-800">{user.name}</span>
+                <span className="text-slate-400">
+                  {Number(user.trust_score ?? 5).toFixed(1)}★
+                </span>
                 <span className="text-slate-300">·</span>
                 <span className="text-slate-500 max-w-[140px] truncate">
                   {user.block_location?.replace('Hostel ', '')}

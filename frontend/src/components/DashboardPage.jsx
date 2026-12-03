@@ -1,15 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Trash2, Plus } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Trash2, Plus, AlertCircle, Clock } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
-
-const STATUS_STYLES = {
-  pending: 'bg-amber-50 text-amber-700 border-amber-200/80',
-  approved: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
-  returned: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
-  rejected: 'bg-slate-100 text-slate-600 border-slate-200',
-  cancelled: 'bg-slate-100 text-slate-500 border-slate-200',
-};
+import RequestCardRow from './RequestCardRow';
 
 export default function DashboardPage({
   myItems,
@@ -41,11 +34,30 @@ export default function DashboardPage({
     loadStats();
   }, [loadStats, refreshVersion]);
 
-  const handleStatusAction = async (reqId, status, successMsg) => {
-    setBusyId(reqId);
+  const handleStatusAction = async (req, status) => {
+    setBusyId(req.id);
     try {
-      await api.updateRequestStatus(reqId, status);
-      onShowToast?.(successMsg, 'success');
+      const result = await api.updateRequestStatus(req.id, status);
+
+      let msg = 'Request updated.';
+      if (status === 'approved') {
+        msg =
+          result.auto_rejected_count > 0
+            ? `Approved ${req.borrower_name}'s request (${result.auto_rejected_count} overlapping pending ${
+                result.auto_rejected_count === 1 ? 'request' : 'requests'
+              } auto-rejected).`
+            : `Approved ${req.borrower_name}'s request.`;
+      } else if (status === 'rejected') {
+        msg = `Rejected ${req.borrower_name}'s request.`;
+      } else if (status === 'returned') {
+        msg = result.was_late_return
+          ? `Marked "${req.item_title}" as returned (late return: ${req.borrower_name}'s trust score adjusted -0.5).`
+          : `Marked "${req.item_title}" as returned! (${req.borrower_name}'s trust score +0.1).`;
+      } else if (status === 'cancelled') {
+        msg = `Cancelled request for "${req.item_title}".`;
+      }
+
+      onShowToast?.(msg, 'success');
       await Promise.all([onRefreshAll(), loadStats(), refreshUser()]);
     } catch (err) {
       onShowToast?.(err.message || 'Could not update request status.', 'error');
@@ -67,8 +79,108 @@ export default function DashboardPage({
 
   const pendingIncomingCount = incomingRequests.filter((r) => r.status === 'pending').length;
 
+  // Compute overdue & due-today items across both lent (incoming) and borrowed (outgoing)
+  const dueAlerts = useMemo(() => {
+    const overdueBorrowed = outgoingRequests.filter(
+      (r) => r.status === 'approved' && r.due_status === 'overdue'
+    );
+    const dueTodayBorrowed = outgoingRequests.filter(
+      (r) => r.status === 'approved' && r.due_status === 'due_today'
+    );
+    const overdueLent = incomingRequests.filter(
+      (r) => r.status === 'approved' && r.due_status === 'overdue'
+    );
+    const dueTodayLent = incomingRequests.filter(
+      (r) => r.status === 'approved' && r.due_status === 'due_today'
+    );
+
+    const hasOverdue = overdueBorrowed.length > 0 || overdueLent.length > 0;
+    const hasDueToday = dueTodayBorrowed.length > 0 || dueTodayLent.length > 0;
+
+    return {
+      hasAlert: hasOverdue || hasDueToday,
+      hasOverdue,
+      overdueBorrowed,
+      dueTodayBorrowed,
+      overdueLent,
+      dueTodayLent,
+    };
+  }, [incomingRequests, outgoingRequests]);
+
   return (
     <div className="space-y-8">
+      {/* Compact Overdue / Due-Today Alert Banner */}
+      {dueAlerts.hasAlert && (
+        <div
+          className={`rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            dueAlerts.hasOverdue
+              ? 'bg-rose-50/80 border-rose-200 text-rose-900'
+              : 'bg-amber-50/80 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            {dueAlerts.hasOverdue ? (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+            ) : (
+              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            )}
+            <div className="space-y-0.5">
+              {dueAlerts.overdueBorrowed.map((r) => (
+                <div key={`ob-${r.id}`}>
+                  <span className="font-semibold">Overdue borrow:</span> &ldquo;{r.item_title}&rdquo; from{' '}
+                  {r.owner_name} is {r.days_overdue} {r.days_overdue === 1 ? 'day' : 'days'} overdue
+                  (due {r.end_date}).
+                </div>
+              ))}
+              {dueAlerts.dueTodayBorrowed.map((r) => (
+                <div key={`dtb-${r.id}`}>
+                  <span className="font-semibold">Due today:</span> &ldquo;{r.item_title}&rdquo; borrowed
+                  from {r.owner_name} is due back today.
+                </div>
+              ))}
+              {dueAlerts.overdueLent.map((r) => (
+                <div key={`ol-${r.id}`}>
+                  <span className="font-semibold">Overdue lend:</span> &ldquo;{r.item_title}&rdquo; borrowed
+                  by {r.borrower_name} is {r.days_overdue}{' '}
+                  {r.days_overdue === 1 ? 'day' : 'days'} overdue.
+                </div>
+              ))}
+              {dueAlerts.dueTodayLent.map((r) => (
+                <div key={`dtl-${r.id}`}>
+                  <span className="font-semibold">Due back today:</span> &ldquo;{r.item_title}&rdquo; borrowed
+                  by {r.borrower_name} is due today.
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {(dueAlerts.overdueBorrowed.length > 0 ||
+              dueAlerts.dueTodayBorrowed.length > 0) &&
+              section !== 'borrows' && (
+                <button
+                  type="button"
+                  onClick={() => setSection('borrows')}
+                  className="px-2.5 py-1 rounded-lg bg-white/90 border border-current/20 font-medium hover:bg-white transition cursor-pointer"
+                >
+                  View My Borrows
+                </button>
+              )}
+            {(dueAlerts.overdueLent.length > 0 ||
+              dueAlerts.dueTodayLent.length > 0) &&
+              section !== 'incoming' && (
+                <button
+                  type="button"
+                  onClick={() => setSection('incoming')}
+                  className="px-2.5 py-1 rounded-lg bg-white/90 border border-current/20 font-medium hover:bg-white transition cursor-pointer"
+                >
+                  View Incoming
+                </button>
+              )}
+          </div>
+        </div>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -76,7 +188,7 @@ export default function DashboardPage({
             Dashboard
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Manage incoming requests, active borrows, and your shared listings.
+            Manage incoming requests, date negotiations, active borrows, and your listings.
           </p>
         </div>
 
@@ -174,92 +286,15 @@ export default function DashboardPage({
         ) : (
           <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             {incomingRequests.map((req) => (
-              <div
+              <RequestCardRow
                 key={req.id}
-                className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-sm font-semibold text-slate-900">
-                      {req.item_title}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium capitalize border ${
-                        STATUS_STYLES[req.status] || STATUS_STYLES.cancelled
-                      }`}
-                    >
-                      {req.status === 'approved' ? 'Borrowed' : req.status}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-slate-500">
-                    Requested by <span className="text-slate-700 font-medium">{req.borrower_name}</span>{' '}
-                    ({req.borrower_block?.replace('Hostel ', '')} ·{' '}
-                    {Number(req.borrower_trust_score ?? 5).toFixed(1)}★) ·{' '}
-                    <span>
-                      {req.start_date} → {req.end_date}
-                    </span>
-                  </p>
-
-                  {req.note && (
-                    <p className="text-xs text-slate-600 bg-[#F9FAFB] border border-slate-200/70 rounded-lg px-3 py-2 mt-1">
-                      &ldquo;{req.note}&rdquo;
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {req.status === 'pending' && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busyId === req.id}
-                        onClick={() =>
-                          handleStatusAction(
-                            req.id,
-                            'approved',
-                            `Approved ${req.borrower_name}'s request.`
-                          )
-                        }
-                        className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition cursor-pointer disabled:opacity-50"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === req.id}
-                        onClick={() =>
-                          handleStatusAction(
-                            req.id,
-                            'rejected',
-                            `Rejected ${req.borrower_name}'s request.`
-                          )
-                        }
-                        className="px-3.5 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition cursor-pointer disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                    </>
-                  )}
-
-                  {req.status === 'approved' && (
-                    <button
-                      type="button"
-                      disabled={busyId === req.id}
-                      onClick={() =>
-                        handleStatusAction(
-                          req.id,
-                          'returned',
-                          `Marked "${req.item_title}" as returned.`
-                        )
-                      }
-                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition cursor-pointer disabled:opacity-50"
-                    >
-                      Mark Returned
-                    </button>
-                  )}
-                </div>
-              </div>
+                req={req}
+                role="owner"
+                busy={busyId === req.id}
+                onStatusAction={handleStatusAction}
+                onRefreshAll={onRefreshAll}
+                onShowToast={onShowToast}
+              />
             ))}
           </div>
         ))}
@@ -273,54 +308,15 @@ export default function DashboardPage({
         ) : (
           <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             {outgoingRequests.map((req) => (
-              <div
+              <RequestCardRow
                 key={req.id}
-                className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-sm font-semibold text-slate-900">
-                      {req.item_title}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium capitalize border ${
-                        STATUS_STYLES[req.status] || STATUS_STYLES.cancelled
-                      }`}
-                    >
-                      {req.status}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-slate-500">
-                    Owner: <span className="text-slate-700 font-medium">{req.owner_name}</span> (
-                    {req.owner_block?.replace('Hostel ', '')}) · {req.start_date} →{' '}
-                    {req.end_date}
-                  </p>
-
-                  {req.note && (
-                    <p className="text-xs text-slate-600 bg-[#F9FAFB] border border-slate-200/70 rounded-lg px-3 py-2 mt-1">
-                      &ldquo;{req.note}&rdquo;
-                    </p>
-                  )}
-                </div>
-
-                {req.status === 'pending' && (
-                  <button
-                    type="button"
-                    disabled={busyId === req.id}
-                    onClick={() =>
-                      handleStatusAction(
-                        req.id,
-                        'cancelled',
-                        `Cancelled request for "${req.item_title}".`
-                      )
-                    }
-                    className="self-start sm:self-center px-3.5 py-1.5 rounded-lg border border-slate-200 hover:border-rose-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 text-xs font-medium transition cursor-pointer disabled:opacity-50"
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
+                req={req}
+                role="borrower"
+                busy={busyId === req.id}
+                onStatusAction={handleStatusAction}
+                onRefreshAll={onRefreshAll}
+                onShowToast={onShowToast}
+              />
             ))}
           </div>
         ))}

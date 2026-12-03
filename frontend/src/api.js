@@ -83,6 +83,17 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
+  updateRequestDates: (id, { start_date, end_date }) =>
+    request(`/requests/${id}/dates`, {
+      method: 'PATCH',
+      body: JSON.stringify({ start_date, end_date }),
+    }),
+  getRequestMessages: (id) => request(`/requests/${id}/messages`),
+  sendRequestMessage: (id, message) =>
+    request(`/requests/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
 
   // User stats
   getUserStats: (userId) => request(`/users/${userId}/stats`),
