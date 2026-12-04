@@ -28,6 +28,7 @@ function CampusShareShell() {
 
   // Modals & Stacked Toasts
   const [isListModalOpen, setIsListModalOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState(null);
   const [borrowTargetItem, setBorrowTargetItem] = useState(null);
   const [toasts, setToasts] = useState([]);
 
@@ -168,7 +169,10 @@ function CampusShareShell() {
       <Navbar
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onOpenListModal={() => setIsListModalOpen(true)}
+        onOpenListModal={() => {
+          setEditingItem(null);
+          setIsListModalOpen(true);
+        }}
         pendingIncomingCount={pendingIncomingCount}
       />
 
@@ -186,8 +190,15 @@ function CampusShareShell() {
             availableOnly={availableOnly}
             onAvailableOnlyChange={setAvailableOnly}
             onRequestBorrow={(item) => setBorrowTargetItem(item)}
+            onEditItem={(item) => {
+              setEditingItem(item);
+              setIsListModalOpen(true);
+            }}
             onDeleteItem={handleDeleteItem}
-            onOpenListModal={() => setIsListModalOpen(true)}
+            onOpenListModal={() => {
+              setEditingItem(null);
+              setIsListModalOpen(true);
+            }}
           />
         ) : (
           <DashboardPage
@@ -196,20 +207,41 @@ function CampusShareShell() {
             outgoingRequests={outgoingRequests}
             refreshVersion={refreshVersion}
             onRefreshAll={refreshAll}
+            onEditItem={(item) => {
+              setEditingItem(item);
+              setIsListModalOpen(true);
+            }}
             onDeleteItem={handleDeleteItem}
-            onOpenListModal={() => setIsListModalOpen(true)}
+            onOpenListModal={() => {
+              setEditingItem(null);
+              setIsListModalOpen(true);
+            }}
             onShowToast={showToast}
           />
         )}
       </main>
 
-      {/* List an Item Modal */}
+      {/* List / Edit Item Modal */}
       <ListItemModal
         isOpen={isListModalOpen}
+        editItem={editingItem}
         existingCategories={dynamicCategories}
-        onClose={() => setIsListModalOpen(false)}
+        onClose={() => {
+          setIsListModalOpen(false);
+          setEditingItem(null);
+        }}
         onItemCreated={async (created) => {
-          showToast(`Listed "${created.title}" on CampusShare!`, 'success');
+          showToast(
+            `Listed "${created.title}" (${created.priority_policy_label})!`,
+            'success'
+          );
+          await refreshAll();
+        }}
+        onItemUpdated={async (updated) => {
+          showToast(
+            `Updated "${updated.title}" policy to ${updated.priority_policy_label}.`,
+            'success'
+          );
           await refreshAll();
         }}
         onError={(msg) => showToast(msg, 'error')}

@@ -1,4 +1,12 @@
 const { db } = require('../db/database');
+const {
+  POLICY_LABELS,
+  URGENCY_LABELS,
+  safeParseJson,
+  normalizePriorityConfig,
+  validateRequesterPriorityInputs,
+  rankPendingRequestsForItem,
+} = require('../utils/priorityEngine');
 
 const BASE_REQUEST_SELECT = `
   SELECT
@@ -10,11 +18,20 @@ const BASE_REQUEST_SELECT = `
     br.note,
     br.status,
     br.returned_late,
+    br.urgency_level,
+    br.purpose,
+    br.urgency_reason,
+    br.estimated_hours,
+    br.pickup_block,
+    br.return_commitment,
+    br.custom_answers,
     br.created_at,
     i.title AS item_title,
     i.category AS item_category,
     i.condition AS item_condition,
     i.status AS item_status,
+    i.priority_policy AS item_priority_policy,
+    i.priority_config AS item_priority_config,
     i.owner_id AS owner_id,
     owner.name AS owner_name,
     owner.email AS owner_email,
@@ -80,7 +97,36 @@ const overlapStmtSql = `
   ORDER BY br.start_date ASC, br.id ASC
 `;
 
-function enrichRequestRow(row, todayIso = getTodayLocalIso()) {
+function computePriorityMapForItemIds(itemIds) {
+  const uniqueIds = Array.from(new Set(itemIds.filter(Boolean)));
+  const combinedMap = new Map();
+  if (uniqueIds.length === 0) return combinedMap;
+
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const allPending = db
+    .prepare(
+      `${BASE_REQUEST_SELECT}
+       WHERE br.status = 'pending' AND br.item_id IN (${placeholders})`
+    )
+    .all(...uniqueIds);
+
+  const byItem = new Map();
+  for (const row of allPending) {
+    if (!byItem.has(row.item_id)) byItem.set(row.item_id, []);
+    byItem.get(row.item_id).push(row);
+  }
+
+  for (const [, pendingGroup] of byItem.entries()) {
+    const groupRanks = rankPendingRequestsForItem(pendingGroup);
+    for (const [reqId, meta] of groupRanks.entries()) {
+      combinedMap.set(reqId, meta);
+    }
+  }
+
+  return combinedMap;
+}
+
+function enrichRequestRow(row, todayIso = getTodayLocalIso(), priorityMap = null) {
   if (!row) return null;
 
   let overlappingRequests = [];
@@ -105,9 +151,35 @@ function enrichRequestRow(row, todayIso = getTodayLocalIso()) {
     }
   }
 
+  const policy = row.item_priority_policy || 'fcfs';
+  const parsedPolicyConfig = normalizePriorityConfig(policy, row.item_priority_config);
+  const parsedCustomAnswers = safeParseJson(row.custom_answers, {});
+
+  let priorityMeta = {
+    priority_rank: null,
+    pending_pool_size: 0,
+    priority_score: null,
+    priority_summary: null,
+    duration_days: diffDaysIso(row.end_date, row.start_date) + 1,
+  };
+
+  if (row.status === 'pending') {
+    const mapToUse =
+      priorityMap || computePriorityMapForItemIds([row.item_id]);
+    if (mapToUse.has(row.id)) {
+      priorityMeta = mapToUse.get(row.id);
+    }
+  }
+
   return {
     ...row,
     returned_late: Boolean(row.returned_late),
+    urgency_label: row.urgency_level ? URGENCY_LABELS[row.urgency_level] || null : null,
+    custom_answers: parsedCustomAnswers,
+    item_priority_policy: policy,
+    item_priority_policy_label: POLICY_LABELS[policy] || POLICY_LABELS.fcfs,
+    item_priority_config: parsedPolicyConfig,
+    ...priorityMeta,
     has_overlap: overlappingRequests.length > 0,
     overlapping_requests: overlappingRequests,
     due_status: dueStatus,
@@ -117,7 +189,11 @@ function enrichRequestRow(row, todayIso = getTodayLocalIso()) {
 
 function enrichRequestRows(rows) {
   const todayIso = getTodayLocalIso();
-  return rows.map((r) => enrichRequestRow(r, todayIso));
+  const pendingItemIds = rows
+    .filter((r) => r.status === 'pending')
+    .map((r) => r.item_id);
+  const priorityMap = computePriorityMapForItemIds(pendingItemIds);
+  return rows.map((r) => enrichRequestRow(r, todayIso, priorityMap));
 }
 
 class HttpError extends Error {
@@ -204,12 +280,47 @@ function createRequest(req, res) {
       });
     }
 
+    // Validate required priority parameters based on item.priority_policy & item.priority_config
+    const priorityValidation = validateRequesterPriorityInputs(item, req.body, req.user);
+    if (!priorityValidation.ok) {
+      return res.status(400).json({ error: priorityValidation.error });
+    }
+
+    const p = priorityValidation.sanitized;
+
     const result = db
       .prepare(
-        `INSERT INTO borrow_requests (item_id, borrower_id, start_date, end_date, note, status)
-         VALUES (?, ?, ?, ?, ?, 'pending')`
+        `INSERT INTO borrow_requests (
+           item_id,
+           borrower_id,
+           start_date,
+           end_date,
+           note,
+           status,
+           urgency_level,
+           purpose,
+           urgency_reason,
+           estimated_hours,
+           pickup_block,
+           return_commitment,
+           custom_answers
+         )
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(itemId, req.user.id, startDate, endDate, note);
+      .run(
+        itemId,
+        req.user.id,
+        startDate,
+        endDate,
+        note,
+        p.urgency_level,
+        p.purpose,
+        p.urgency_reason,
+        p.estimated_hours,
+        p.pickup_block,
+        p.return_commitment,
+        p.custom_answers
+      );
 
     const created = db
       .prepare(`${BASE_REQUEST_SELECT} WHERE br.id = ?`)

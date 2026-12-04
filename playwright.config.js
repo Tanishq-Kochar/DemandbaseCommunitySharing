@@ -1,7 +1,7 @@
 const { defineConfig } = require('@playwright/test');
 
 const apiPort = process.env.CAMPUSSHARE_TEST_API_PORT || '5000';
-const webPort = process.env.CAMPUSSHARE_TEST_WEB_PORT || '5173';
+const webPort = Number(process.env.CAMPUSSHARE_TEST_WEB_PORT || '5173');
 const apiUrl = `http://localhost:${apiPort}/api`;
 const baseURL = `http://localhost:${webPort}`;
 
@@ -20,7 +20,7 @@ module.exports = defineConfig({
       },
     },
     {
-      command: 'node node_modules/vite/bin/vite.js --strictPort',
+      command: `node node_modules/vite/bin/vite.js --port ${webPort} --strictPort`,
       cwd: './frontend',
       url: baseURL,
       env: { VITE_API_URL: apiUrl },

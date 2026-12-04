@@ -5,6 +5,7 @@ import {
   Send,
   BellRing,
   AlertTriangle,
+  Sparkles,
 } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -151,12 +152,25 @@ export default function RequestCardRow({
     ? Math.max(Number(req.message_count || 0), messages.length)
     : Number(req.message_count || 0);
 
+  const customAnswerEntries =
+    req.custom_answers && typeof req.custom_answers === 'object'
+      ? Object.entries(req.custom_answers).filter(([, val]) => String(val || '').trim())
+      : [];
+
+  const hasPriorityMetadata =
+    Boolean(req.urgency_label) ||
+    Boolean(req.urgency_reason) ||
+    Boolean(req.estimated_hours) ||
+    Boolean(req.return_commitment) ||
+    (req.item_priority_policy === 'proximity' && Boolean(req.pickup_block)) ||
+    customAnswerEntries.length > 0;
+
   return (
     <div className="p-5 space-y-3.5">
       {/* Main Top Row */}
       <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
         <div className="space-y-1.5 min-w-0">
-          {/* Title + Status + Due + Overlap Badges */}
+          {/* Title + Status + Priority Rank + Due + Overlap Badges */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold text-slate-900">
               {req.item_title}
@@ -169,6 +183,25 @@ export default function RequestCardRow({
             >
               {req.status === 'approved' ? 'Borrowed' : req.status}
             </span>
+
+            {/* Priority Rank / Policy Badge on Pending Requests */}
+            {req.status === 'pending' && req.priority_rank && (
+              req.priority_rank === 1 && req.pending_pool_size > 1 ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  <Sparkles className="w-3 h-3" />
+                  #1 Recommended · {req.item_priority_policy_label}
+                </span>
+              ) : req.pending_pool_size > 1 ? (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                  Priority #{req.priority_rank} of {req.pending_pool_size} ·{' '}
+                  {req.item_priority_policy_label}
+                </span>
+              ) : (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200">
+                  {req.item_priority_policy_label}
+                </span>
+              )
+            )}
 
             {req.status === 'returned' && req.returned_late && (
               <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200">
@@ -215,7 +248,57 @@ export default function RequestCardRow({
             <span className="text-slate-700 font-medium">
               {req.start_date} → {req.end_date}
             </span>
+            {req.status === 'pending' && req.priority_summary && (
+              <>
+                {' '}
+                · <span className="text-indigo-600 font-medium">{req.priority_summary}</span>
+              </>
+            )}
           </p>
+
+          {/* Submitted Priority Parameters Box */}
+          {hasPriorityMetadata && (
+            <div className="rounded-lg bg-slate-50/90 border border-slate-200/80 px-3 py-2 text-xs text-slate-600 space-y-1 mt-1">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {req.urgency_label && (
+                  <span>
+                    <span className="font-medium text-slate-700">Urgency:</span>{' '}
+                    {req.urgency_label}
+                    {req.purpose ? ` (${req.purpose})` : ''}
+                  </span>
+                )}
+                {req.estimated_hours && (
+                  <span>
+                    <span className="font-medium text-slate-700">Est. usage:</span>{' '}
+                    {req.estimated_hours}h
+                  </span>
+                )}
+                {req.pickup_block && req.item_priority_policy === 'proximity' && (
+                  <span>
+                    <span className="font-medium text-slate-700">Pickup block:</span>{' '}
+                    {req.pickup_block}
+                  </span>
+                )}
+                {customAnswerEntries.map(([label, val]) => (
+                  <span key={label}>
+                    <span className="font-medium text-slate-700">{label}:</span> {val}
+                  </span>
+                ))}
+              </div>
+              {req.urgency_reason && (
+                <div>
+                  <span className="font-medium text-slate-700">Deadline / reason:</span>{' '}
+                  {req.urgency_reason}
+                </div>
+              )}
+              {req.return_commitment && (
+                <div>
+                  <span className="font-medium text-slate-700">Return commitment:</span>{' '}
+                  {req.return_commitment}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Conflicting Overlap Details */}
           {req.has_overlap && Array.isArray(req.overlapping_requests) && (

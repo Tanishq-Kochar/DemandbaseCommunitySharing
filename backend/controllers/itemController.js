@@ -1,4 +1,10 @@
 const { db } = require('../db/database');
+const {
+  ALLOWED_POLICIES,
+  POLICY_LABELS,
+  normalizePriorityConfig,
+  safeParseJson,
+} = require('../utils/priorityEngine');
 
 const BASE_ITEM_SELECT = `
   SELECT
@@ -9,6 +15,8 @@ const BASE_ITEM_SELECT = `
     i.category,
     i.condition,
     i.status,
+    i.priority_policy,
+    i.priority_config,
     i.created_at,
     u.name AS owner_name,
     u.block_location AS owner_block,
@@ -19,6 +27,18 @@ const BASE_ITEM_SELECT = `
   FROM items i
   JOIN users u ON i.owner_id = u.id
 `;
+
+function formatItemRow(row) {
+  if (!row) return null;
+  const policy = row.priority_policy || 'fcfs';
+  const parsedConfig = normalizePriorityConfig(policy, safeParseJson(row.priority_config, {}));
+  return {
+    ...row,
+    priority_policy: policy,
+    priority_policy_label: POLICY_LABELS[policy] || POLICY_LABELS.fcfs,
+    priority_config: parsedConfig,
+  };
+}
 
 function getItems(req, res) {
   try {
@@ -55,7 +75,7 @@ function getItems(req, res) {
     }
     sql += ` ORDER BY i.created_at DESC, i.id DESC`;
 
-    const items = db.prepare(sql).all(...params);
+    const items = db.prepare(sql).all(...params).map(formatItemRow);
     return res.json(items);
   } catch (err) {
     console.error('[Get Items Error]', err);
@@ -70,7 +90,7 @@ function getItemById(req, res) {
     if (!item) {
       return res.status(404).json({ error: 'Item not found.' });
     }
-    return res.json(item);
+    return res.json(formatItemRow(item));
   } catch (err) {
     console.error('[Get Item Error]', err);
     return res.status(500).json({ error: 'Failed to fetch item.' });
@@ -83,6 +103,9 @@ function createItem(req, res) {
     const description = (req.body.description || '').trim();
     const category = (req.body.category || '').trim();
     const condition = (req.body.condition || 'Good').trim();
+    const priorityPolicy = String(req.body.priority_policy || 'fcfs')
+      .trim()
+      .toLowerCase();
 
     if (!title || !category || !condition) {
       return res.status(400).json({
@@ -90,18 +113,34 @@ function createItem(req, res) {
       });
     }
 
+    if (!ALLOWED_POLICIES.includes(priorityPolicy)) {
+      return res.status(400).json({
+        error: `Invalid priority_policy. Allowed: ${ALLOWED_POLICIES.join(', ')}.`,
+      });
+    }
+
+    const normalizedConfig = normalizePriorityConfig(priorityPolicy, req.body.priority_config);
+
     const result = db
       .prepare(
-        `INSERT INTO items (owner_id, title, description, category, condition, status)
-         VALUES (?, ?, ?, ?, ?, 'available')`
+        `INSERT INTO items (owner_id, title, description, category, condition, status, priority_policy, priority_config)
+         VALUES (?, ?, ?, ?, ?, 'available', ?, ?)`
       )
-      .run(req.user.id, title, description, category, condition);
+      .run(
+        req.user.id,
+        title,
+        description,
+        category,
+        condition,
+        priorityPolicy,
+        JSON.stringify(normalizedConfig)
+      );
 
     const createdItem = db
       .prepare(`${BASE_ITEM_SELECT} WHERE i.id = ?`)
       .get(result.lastInsertRowid);
 
-    return res.status(201).json(createdItem);
+    return res.status(201).json(formatItemRow(createdItem));
   } catch (err) {
     console.error('[Create Item Error]', err);
     return res.status(500).json({ error: 'Failed to create item.' });
@@ -132,23 +171,48 @@ function updateItem(req, res) {
       req.body.condition !== undefined ? String(req.body.condition).trim() : existing.condition;
     const status =
       req.body.status !== undefined ? String(req.body.status).trim() : existing.status;
+    const priorityPolicy =
+      req.body.priority_policy !== undefined
+        ? String(req.body.priority_policy).trim().toLowerCase()
+        : existing.priority_policy || 'fcfs';
 
     if (!['available', 'borrowed'].includes(status)) {
       return res.status(400).json({ error: "status must be 'available' or 'borrowed'." });
+    }
+
+    if (!ALLOWED_POLICIES.includes(priorityPolicy)) {
+      return res.status(400).json({
+        error: `Invalid priority_policy. Allowed: ${ALLOWED_POLICIES.join(', ')}.`,
+      });
     }
 
     if (!title || !category || !condition) {
       return res.status(400).json({ error: 'title, category, and condition cannot be empty.' });
     }
 
+    const rawConfig =
+      req.body.priority_config !== undefined
+        ? req.body.priority_config
+        : existing.priority_config;
+    const normalizedConfig = normalizePriorityConfig(priorityPolicy, rawConfig);
+
     db.prepare(
       `UPDATE items
-       SET title = ?, description = ?, category = ?, condition = ?, status = ?
+       SET title = ?, description = ?, category = ?, condition = ?, status = ?, priority_policy = ?, priority_config = ?
        WHERE id = ?`
-    ).run(title, description, category, condition, status, itemId);
+    ).run(
+      title,
+      description,
+      category,
+      condition,
+      status,
+      priorityPolicy,
+      JSON.stringify(normalizedConfig),
+      itemId
+    );
 
     const updated = db.prepare(`${BASE_ITEM_SELECT} WHERE i.id = ?`).get(itemId);
-    return res.json(updated);
+    return res.json(formatItemRow(updated));
   } catch (err) {
     console.error('[Update Item Error]', err);
     return res.status(500).json({ error: 'Failed to update item.' });

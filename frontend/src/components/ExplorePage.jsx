@@ -15,6 +15,7 @@ export default function ExplorePage({
   availableOnly,
   onAvailableOnlyChange,
   onRequestBorrow,
+  onEditItem,
   onDeleteItem,
   onOpenListModal,
 }) {
@@ -194,11 +195,20 @@ export default function ExplorePage({
                     {item.title}
                   </h3>
 
-                  {/* Owner + Block */}
+                  {/* Owner + Block + Serving Policy */}
                   <p className="text-xs text-slate-500 truncate">
                     {item.owner_name}
                     {isOwner ? ' (You)' : ''} <span className="text-slate-300">·</span>{' '}
                     {ownerBlock}
+                    {item.priority_policy && item.priority_policy !== 'fcfs' && (
+                      <>
+                        {' '}
+                        <span className="text-slate-300">·</span>{' '}
+                        <span className="text-indigo-600 font-medium">
+                          {item.priority_policy_label}
+                        </span>
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -262,6 +272,7 @@ export default function ExplorePage({
         }
         onClose={() => setSelectedItem(null)}
         onRequestBorrow={onRequestBorrow}
+        onEditItem={onEditItem}
         onDeleteItem={onDeleteItem}
       />
     </div>

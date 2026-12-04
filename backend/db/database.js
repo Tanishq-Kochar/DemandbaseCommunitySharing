@@ -14,6 +14,13 @@ const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
+function ensureColumn(tableName, columnName, columnDefSql) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  if (!cols.some((c) => c.name === columnName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefSql}`);
+  }
+}
+
 function initSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -34,6 +41,8 @@ function initSchema() {
       category TEXT NOT NULL,
       condition TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'available' CHECK(status IN ('available', 'borrowed')),
+      priority_policy TEXT NOT NULL DEFAULT 'fcfs',
+      priority_config TEXT DEFAULT '{}',
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -47,6 +56,13 @@ function initSchema() {
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected', 'returned', 'cancelled')),
       returned_late INTEGER DEFAULT 0,
+      urgency_level INTEGER DEFAULT NULL,
+      purpose TEXT DEFAULT '',
+      urgency_reason TEXT DEFAULT '',
+      estimated_hours REAL DEFAULT NULL,
+      pickup_block TEXT DEFAULT '',
+      return_commitment TEXT DEFAULT '',
+      custom_answers TEXT DEFAULT '{}',
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE,
       FOREIGN KEY (borrower_id) REFERENCES users(id) ON DELETE CASCADE
@@ -63,11 +79,18 @@ function initSchema() {
     );
   `);
 
-  // Ensure returned_late column exists on older DB files
-  const cols = db.prepare(`PRAGMA table_info(borrow_requests)`).all();
-  if (!cols.some((c) => c.name === 'returned_late')) {
-    db.exec(`ALTER TABLE borrow_requests ADD COLUMN returned_late INTEGER DEFAULT 0`);
-  }
+  // Safe non-destructive migrations for existing SQLite databases
+  ensureColumn('items', 'priority_policy', "TEXT NOT NULL DEFAULT 'fcfs'");
+  ensureColumn('items', 'priority_config', "TEXT DEFAULT '{}'");
+
+  ensureColumn('borrow_requests', 'returned_late', 'INTEGER DEFAULT 0');
+  ensureColumn('borrow_requests', 'urgency_level', 'INTEGER DEFAULT NULL');
+  ensureColumn('borrow_requests', 'purpose', "TEXT DEFAULT ''");
+  ensureColumn('borrow_requests', 'urgency_reason', "TEXT DEFAULT ''");
+  ensureColumn('borrow_requests', 'estimated_hours', 'REAL DEFAULT NULL');
+  ensureColumn('borrow_requests', 'pickup_block', "TEXT DEFAULT ''");
+  ensureColumn('borrow_requests', 'return_commitment', "TEXT DEFAULT ''");
+  ensureColumn('borrow_requests', 'custom_answers', "TEXT DEFAULT '{}'");
 }
 
 module.exports = {

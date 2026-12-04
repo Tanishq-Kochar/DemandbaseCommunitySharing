@@ -65,6 +65,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateItem: (id, payload) =>
+    request(`/items/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   deleteItem: (id) =>
     request(`/items/${id}`, {
       method: 'DELETE',

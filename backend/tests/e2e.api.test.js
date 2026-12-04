@@ -3,7 +3,12 @@ const { randomUUID } = require('node:crypto');
 const { before, test } = require('node:test');
 
 const apiUrl = process.env.CAMPUSSHARE_API_URL || 'http://localhost:5000/api';
-const loanDates = { start_date: '2030-06-10', end_date: '2030-06-12' };
+const day = 24 * 60 * 60 * 1000;
+const today = Date.now();
+const loanDates = {
+  start_date: new Date(today + day).toISOString().slice(0, 10),
+  end_date: new Date(today + 3 * day).toISOString().slice(0, 10),
+};
 let aarav;
 let priya;
 let kabir;

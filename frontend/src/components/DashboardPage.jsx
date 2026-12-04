@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Trash2, Plus, AlertCircle, Clock } from 'lucide-react';
+import { Trash2, Plus, AlertCircle, Clock, SlidersHorizontal, ArrowUpDown } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import RequestCardRow from './RequestCardRow';
@@ -10,12 +10,14 @@ export default function DashboardPage({
   outgoingRequests,
   refreshVersion,
   onRefreshAll,
+  onEditItem,
   onDeleteItem,
   onOpenListModal,
   onShowToast,
 }) {
   const { user, refreshUser } = useAuth();
   const [section, setSection] = useState('incoming'); // 'incoming' | 'borrows' | 'listings'
+  const [sortMode, setSortMode] = useState('priority'); // 'priority' | 'recent'
   const [stats, setStats] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [deletingItemId, setDeletingItemId] = useState(null);
@@ -78,6 +80,37 @@ export default function DashboardPage({
   };
 
   const pendingIncomingCount = incomingRequests.filter((r) => r.status === 'pending').length;
+
+  // Sort incoming requests: in 'priority' mode, show pending requests grouped by item in priority_rank order first, then active borrows, then history
+  const sortedIncoming = useMemo(() => {
+    if (sortMode === 'recent') return incomingRequests;
+    const statusWeight = {
+      pending: 0,
+      approved: 1,
+      returned: 2,
+      rejected: 3,
+      cancelled: 4,
+    };
+    return [...incomingRequests].sort((a, b) => {
+      const swA = statusWeight[a.status] ?? 5;
+      const swB = statusWeight[b.status] ?? 5;
+      if (swA !== swB) return swA - swB;
+
+      if (a.status === 'pending' && b.status === 'pending') {
+        if (a.item_id === b.item_id) {
+          return (a.priority_rank || 99) - (b.priority_rank || 99);
+        }
+        return b.item_id - a.item_id;
+      }
+
+      if (a.status === 'approved' && b.status === 'approved') {
+        if (a.due_status === 'overdue' && b.due_status !== 'overdue') return -1;
+        if (b.due_status === 'overdue' && a.due_status !== 'overdue') return 1;
+      }
+
+      return b.id - a.id;
+    });
+  }, [incomingRequests, sortMode]);
 
   // Compute overdue & due-today items across both lent (incoming) and borrowed (outgoing)
   const dueAlerts = useMemo(() => {
@@ -188,7 +221,7 @@ export default function DashboardPage({
             Dashboard
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Manage incoming requests, date negotiations, active borrows, and your listings.
+            Manage priority-ranked incoming requests, negotiations, active borrows, and listings.
           </p>
         </div>
 
@@ -236,8 +269,8 @@ export default function DashboardPage({
         </div>
       </div>
 
-      {/* Clean Underline Tabs */}
-      <div className="border-b border-slate-200">
+      {/* Clean Underline Tabs + Sort Control */}
+      <div className="border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <nav className="flex items-center gap-6 -mb-px overflow-x-auto">
           <button
             type="button"
@@ -275,17 +308,32 @@ export default function DashboardPage({
             My Listings ({myItems.length})
           </button>
         </nav>
+
+        {section === 'incoming' && incomingRequests.length > 1 && (
+          <button
+            type="button"
+            onClick={() =>
+              setSortMode((prev) => (prev === 'priority' ? 'recent' : 'priority'))
+            }
+            className="self-start sm:self-auto mb-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+            <span>
+              Sort: {sortMode === 'priority' ? 'Priority Rank' : 'Most Recent'}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Tab 1: Incoming Requests */}
       {section === 'incoming' &&
-        (incomingRequests.length === 0 ? (
+        (sortedIncoming.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
             No incoming borrow requests yet.
           </div>
         ) : (
           <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            {incomingRequests.map((req) => (
+            {sortedIncoming.map((req) => (
               <RequestCardRow
                 key={req.id}
                 req={req}
@@ -334,7 +382,7 @@ export default function DashboardPage({
               return (
                 <div
                   key={item.id}
-                  className="p-5 flex items-center justify-between gap-4"
+                  className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2.5 flex-wrap">
@@ -343,6 +391,9 @@ export default function DashboardPage({
                       </span>
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600">
                         {item.category}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                        {item.priority_policy_label || 'First-Come, First-Served'}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1.5 text-xs font-medium ${
@@ -363,24 +414,37 @@ export default function DashboardPage({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={deletingItemId === item.id}
-                    onClick={() => handleRemoveListing(item)}
-                    title={
-                      isBorrowed
-                        ? 'Mark returned before deleting'
-                        : 'Delete item listing'
-                    }
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition shrink-0 cursor-pointer ${
-                      isBorrowed
-                        ? 'border-slate-200 bg-slate-50 text-slate-400'
-                        : 'border-slate-200 hover:border-rose-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700'
-                    }`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onEditItem && (
+                      <button
+                        type="button"
+                        onClick={() => onEditItem(item)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        Edit policy
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={deletingItemId === item.id}
+                      onClick={() => handleRemoveListing(item)}
+                      title={
+                        isBorrowed
+                          ? 'Mark returned before deleting'
+                          : 'Delete item listing'
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                        isBorrowed
+                          ? 'border-slate-200 bg-slate-50 text-slate-400'
+                          : 'border-slate-200 hover:border-rose-200 bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
                 </div>
               );
             })}

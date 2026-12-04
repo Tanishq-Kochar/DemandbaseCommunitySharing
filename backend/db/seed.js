@@ -76,8 +76,8 @@ function seedIfEmpty() {
     ).lastInsertRowid;
 
     const insertItem = db.prepare(`
-      INSERT INTO items (owner_id, title, description, category, condition, status)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO items (owner_id, title, description, category, condition, status, priority_policy, priority_config)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const itemsData = [
@@ -88,6 +88,8 @@ function seedIfEmpty() {
         'Calculators',
         'Like New',
         'available',
+        'urgency',
+        '{}',
       ],
       [
         aaravId,
@@ -96,6 +98,8 @@ function seedIfEmpty() {
         'Tools',
         'Good',
         'available',
+        'shortest_duration',
+        '{}',
       ],
       [
         aaravId,
@@ -104,6 +108,8 @@ function seedIfEmpty() {
         'Books',
         'Good',
         'available',
+        'fcfs',
+        '{}',
       ],
       [
         aaravId,
@@ -111,7 +117,9 @@ function seedIfEmpty() {
         'Magnetic S2 steel bits for laptop upgrades, specs repair, and electronics tinkering.',
         'Tools',
         'Like New',
-        'borrowed', // Currently borrowed on an overdue request!
+        'borrowed',
+        'fcfs',
+        '{}',
       ],
       [
         priyaId,
@@ -120,6 +128,8 @@ function seedIfEmpty() {
         'Electronics',
         'Like New',
         'available',
+        'trust_score',
+        JSON.stringify({ min_preferred_trust: 4.5 }),
       ],
       [
         priyaId,
@@ -128,6 +138,8 @@ function seedIfEmpty() {
         'Sports',
         'Good',
         'available',
+        'proximity',
+        '{}',
       ],
       [
         priyaId,
@@ -136,6 +148,8 @@ function seedIfEmpty() {
         'Calculators',
         'Like New',
         'available',
+        'urgency',
+        '{}',
       ],
       [
         kabirId,
@@ -144,6 +158,8 @@ function seedIfEmpty() {
         'Electronics',
         'Like New',
         'available',
+        'shortest_duration',
+        '{}',
       ],
       [
         kabirId,
@@ -152,6 +168,8 @@ function seedIfEmpty() {
         'Books',
         'Good',
         'available',
+        'fcfs',
+        '{}',
       ],
       [
         kabirId,
@@ -160,33 +178,41 @@ function seedIfEmpty() {
         'Sports',
         'Good',
         'available',
+        'proximity',
+        '{}',
       ],
     ];
 
     const insertedItemIds = itemsData.map((item) => insertItem.run(...item).lastInsertRowid);
 
     const insertRequest = db.prepare(`
-      INSERT INTO borrow_requests (item_id, borrower_id, start_date, end_date, note, status)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO borrow_requests (item_id, borrower_id, start_date, end_date, note, status, urgency_level, purpose, urgency_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    // 1 & 2: Two overlapping pending requests on Aarav's Casio FX-991EX Scientific Calculator (Item #1)
+    // 1 & 2: Two overlapping pending requests on Aarav's Casio FX-991EX Scientific Calculator (Item #1, urgency policy)
     const priyaOverlapReqId = insertRequest.run(
       insertedItemIds[0],
       priyaId,
-      sunDate, // Sun
-      wedDate, // Wed
+      sunDate,
+      wedDate,
       'Need it for my Sunday prep through Wednesday afternoon lab exam.',
-      'pending'
+      'pending',
+      4,
+      'Lab Practical',
+      'Graded ECE lab exam on Wednesday afternoon where non-programmable calculators are mandatory.'
     ).lastInsertRowid;
 
     const kabirOverlapReqId = insertRequest.run(
       insertedItemIds[0],
       kabirId,
-      tueDate, // Tue (overlaps Tue–Wed with Priya!)
-      friDate, // Fri
+      tueDate,
+      friDate,
       'Have numerical methods tutorials Tue–Fri—can pick up from Block A.',
-      'pending'
+      'pending',
+      2,
+      'Coursework / Study',
+      'Weekly tutorial problem sets.'
     ).lastInsertRowid;
 
     // 3: Approved borrow request whose end_date was 2 days ago (overdue!) on Aarav's Bosch Screwdriver Set (Item #4)
@@ -196,7 +222,10 @@ function seedIfEmpty() {
       overdueStart,
       overdueEnd,
       'Upgrading my laptop SSD over the weekend—will return right after!',
-      'approved'
+      'approved',
+      null,
+      '',
+      ''
     );
 
     // Seed a starter negotiation message on Kabir's overlapping request so thread UI is immediately demonstrable
